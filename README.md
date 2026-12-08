@@ -1,6 +1,6 @@
 ---
 created: 2026-12-07T22:40
-updated: 2026-12-08T00:18
+updated: 2026-12-08T00:27
 ---
 # pi-splash-switch
 
@@ -15,7 +15,20 @@ Installed Splash models are detected automatically; no `models.json` editing is 
 
 To override any setting for a model (for example `maxTokens` or `thinkingLevelMap`), add the `splash` provider to `~/.pi/agent/models.json` as usual; those settings take precedence.
 
-The extension uses the existing Splash setup; it does not install models or configure the server.
+```json
+{
+  "providers": {
+    "splash": {
+      "baseUrl": "http://127.0.0.1:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "!printenv SPLASH_API_KEY",
+      "models": [
+        { "id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "reasoning": true, "contextWindow": 1048576, "maxTokens": 32768 }
+      ]
+    }
+  }
+}
+```
 
 ## Install
 
