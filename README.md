@@ -1,7 +1,3 @@
----
-created: 2026-12-07T22:40
-updated: 2026-12-08T00:27
----
 # pi-splash-switch
 
 Serve [Splash](https://github.com/incoai/splash) models straight from Pi's `/model` picker. Ollama-style on macOS: pull a model, pick it in `/model`, and Pi swaps the Splash server to it with live load and warmup progress — then your first prompt waits until the model is ready. Everything stays on `127.0.0.1`.
