@@ -1,0 +1,187 @@
+/**
+ * Auto-switch the local Splash server when the selected model changes.
+ * Shows a live progress bar while the server loads/warms the new model.
+ */
+
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { execFileSync, spawn } from "node:child_process";
+import { open, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { homedir } from "node:os";
+
+const SWITCH_SCRIPT = join(
+	homedir(),
+	"Library/Application Support/Splash/splash-switch.sh"
+);
+const SPLASH_LOG = join(homedir(), "Library/Logs/Splash/launchd.stdout.log");
+
+type Phase = { phase: string; model?: string; stepsDone?: number; steps?: number };
+
+async function readPhase(offset: number): Promise<{ offset: number; phase: Phase | null }> {
+	let file;
+	try {
+		file = await open(SPLASH_LOG, "r");
+		const size = (await file.stat()).size;
+		const start = size < offset ? 0 : offset;
+		const buffer = Buffer.alloc(size - start);
+		const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
+		const text = buffer.subarray(0, bytesRead).toString("utf8");
+		const completeText = text.slice(0, text.lastIndexOf("\n") + 1);
+		const nextOffset = start + Buffer.byteLength(completeText);
+		const lines = completeText.trim().split("\n").reverse();
+		for (const line of lines) {
+			const warm = line.match(/Warming up · (\d+) of (\d+) steps/);
+			if (warm) {
+				return {
+				offset: nextOffset,
+					phase: {
+						phase: "warming",
+						stepsDone: Number(warm[1]),
+						steps: Number(warm[2]),
+					},
+				};
+			}
+			const ready = line.match(/Ready · (.+?) · context/);
+			if (ready)
+				return { offset: nextOffset, phase: { phase: "ready", model: ready[1] } };
+			const loading = line.match(/Loading · (.+)$/);
+			if (loading)
+				return { offset: nextOffset, phase: { phase: "loading", model: loading[1] } };
+			if (line.includes("Stopping ·"))
+				return { offset: nextOffset, phase: { phase: "stopping" } };
+			if (line.match(/^\d{2}:\d{2}:\d{2} .*error/i))
+				return { offset: nextOffset, phase: { phase: "failed" } };
+		}
+		return { offset: nextOffset, phase: null };
+	} catch {
+		return { offset, phase: null };
+	} finally {
+		await file?.close();
+	}
+}
+
+function progressBar(done: number, total: number, width = 24): string {
+	const filled = total > 0 ? Math.round((done / total) * width) : 0;
+	const empty = width - filled;
+	return "▕" + "█".repeat(filled) + "░".repeat(empty) + "▏";
+}
+
+function statusLine(phase: Phase | null): string {
+	if (!phase) return "⏳ splash: switching…";
+	switch (phase.phase) {
+		case "stopping":
+			return "⏹ splash: stopping current model…";
+		case "loading":
+			return "⏳ splash: loading model…";
+		case "warming": {
+			const done = phase.stepsDone ?? 0;
+			const total = phase.steps ?? 1;
+			const bar = progressBar(done, total);
+			return `🔥 splash: warming up ${bar} ${done}/${total}`;
+		}
+		case "ready":
+			return "✅ splash: ready";
+		case "failed":
+			return "❌ splash: failed (see ~/Library/Logs/Splash)";
+		default:
+			return "⏳ splash: switching…";
+	}
+}
+
+async function waitForSwitch(
+	target: string,
+	ctx: ExtensionContext,
+	finished: Promise<boolean>,
+	logOffset: number
+): Promise<boolean> {
+	const start = Date.now();
+	const timeoutMs = 11 * 60 * 1000;
+	let offset = logOffset;
+	let phase: Phase | null = null;
+	let switchResult: boolean | undefined;
+	void finished.then((ok) => (switchResult = ok));
+
+	while (Date.now() - start < timeoutMs) {
+		const update = await readPhase(offset);
+		offset = update.offset;
+		if (update.phase) phase = update.phase;
+		ctx.ui.setWidget("splash-switch", [statusLine(phase)]);
+		ctx.ui.setStatus("splash", statusLine(phase));
+
+		if (phase?.phase === "failed" || switchResult === false) return false;
+		if (switchResult === true && phase?.phase === "ready" && phase.model === target)
+			return true;
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+	}
+	return false;
+}
+
+export default function (pi: ExtensionAPI) {
+	let switchingModel: string | undefined;
+	let switchTask: Promise<boolean> | undefined;
+
+	pi.on("before_provider_request", async (event) => {
+		const model = (event.payload as { model?: unknown } | null)?.model;
+		if (switchTask && model === switchingModel) await switchTask;
+	});
+
+	pi.on("model_select", async (event, ctx) => {
+		if (event.model.provider !== "splash") return;
+		if (switchTask) return;
+
+		const target = event.model.id;
+		switchingModel = target;
+
+		try {
+			ctx.ui.notify(
+				`Switching Splash to ${target}… this takes 1–2 minutes.`,
+				"info"
+			);
+
+			switchTask = (async () => {
+				try {
+					const logOffset = await stat(SPLASH_LOG).then((file) => file.size, () => 0);
+					const proc = spawn(SWITCH_SCRIPT, [target], { stdio: "ignore" });
+					const finished = new Promise<boolean>((resolve) => {
+						proc.once("error", () => resolve(false));
+						proc.once("close", (code) => resolve(code === 0));
+					});
+					return await waitForSwitch(target, ctx, finished, logOffset);
+				} catch {
+					return false;
+				}
+			})();
+			const ok = await switchTask;
+
+			if (ok) {
+				ctx.ui.notify(`Splash ready: ${target}`, "success");
+			} else {
+				ctx.ui.notify(
+					`Splash switch to ${target} did not finish successfully. Check ~/Library/Logs/Splash.`,
+					"error"
+				);
+			}
+		} catch (e) {
+			ctx.ui.notify(`Splash switch failed: ${e}`, "error");
+		} finally {
+			switchTask = undefined;
+			switchingModel = undefined;
+			ctx.ui.setWidget("splash-switch", undefined);
+			ctx.ui.setStatus("splash", undefined);
+		}
+	});
+
+	pi.registerCommand("splash", {
+		description: "Show the Splash model currently loaded",
+		handler: async (_args, ctx) => {
+			try {
+				const loaded = execFileSync(SWITCH_SCRIPT, ["status"], {
+					encoding: "utf8",
+				}).trim();
+				ctx.ui.notify(loaded, "info");
+			} catch (e) {
+				ctx.ui.notify(`splash-switch status failed: ${e}`, "error");
+			}
+		},
+	});
+}
