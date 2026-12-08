@@ -5,17 +5,34 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { execFileSync, spawn } from "node:child_process";
-import { open, stat } from "node:fs/promises";
+import { open, readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
-const SWITCH_SCRIPT = join(
-	homedir(),
-	"Library/Application Support/Splash/splash-switch.sh"
-);
+const SPLASH_DATA =
+	process.env.SPLASH_DATA_DIR ??
+	join(homedir(), "Library/Application Support/Splash");
+const SWITCH_SCRIPT = join(SPLASH_DATA, "splash-switch.sh");
+const SPLASH_MODELS_DIR = join(SPLASH_DATA, "models");
 const SPLASH_LOG = join(homedir(), "Library/Logs/Splash/launchd.stdout.log");
 
 type Phase = { phase: string; model?: string; stepsDone?: number; steps?: number };
+
+export function parsePhaseLine(line: string): Phase | null {
+	const warm = line.match(/Warming up · (\d+) of (\d+) steps/);
+	if (warm)
+		return {
+			phase: "warming",
+			stepsDone: Number(warm[1]),
+			steps: Number(warm[2]),
+		};
+	const ready = line.match(/Ready · (.+?) · context/);
+	if (ready) return { phase: "ready", model: ready[1] };
+	const loading = line.match(/Loading · (.+)$/);
+	if (loading) return { phase: "loading", model: loading[1] };
+	if (line.includes("Stopping ·")) return { phase: "stopping" };
+	return null;
+}
 
 async function readPhase(offset: number): Promise<{ offset: number; phase: Phase | null }> {
 	let file;
@@ -30,27 +47,8 @@ async function readPhase(offset: number): Promise<{ offset: number; phase: Phase
 		const nextOffset = start + Buffer.byteLength(completeText);
 		const lines = completeText.trim().split("\n").reverse();
 		for (const line of lines) {
-			const warm = line.match(/Warming up · (\d+) of (\d+) steps/);
-			if (warm) {
-				return {
-				offset: nextOffset,
-					phase: {
-						phase: "warming",
-						stepsDone: Number(warm[1]),
-						steps: Number(warm[2]),
-					},
-				};
-			}
-			const ready = line.match(/Ready · (.+?) · context/);
-			if (ready)
-				return { offset: nextOffset, phase: { phase: "ready", model: ready[1] } };
-			const loading = line.match(/Loading · (.+)$/);
-			if (loading)
-				return { offset: nextOffset, phase: { phase: "loading", model: loading[1] } };
-			if (line.includes("Stopping ·"))
-				return { offset: nextOffset, phase: { phase: "stopping" } };
-			if (line.match(/^\d{2}:\d{2}:\d{2} .*error/i))
-				return { offset: nextOffset, phase: { phase: "failed" } };
+			const phase = parsePhaseLine(line);
+			if (phase) return { offset: nextOffset, phase };
 		}
 		return { offset: nextOffset, phase: null };
 	} catch {
@@ -58,6 +56,54 @@ async function readPhase(offset: number): Promise<{ offset: number; phase: Phase
 	} finally {
 		await file?.close();
 	}
+}
+
+type SplashModel = {
+	id: string;
+	reasoning: boolean;
+	vision: boolean;
+	contextWindow: number;
+};
+
+export async function discoverSplashModels(dir: string): Promise<SplashModel[]> {
+	const models: SplashModel[] = [];
+	let orgs: string[];
+	try {
+		orgs = (await readdir(dir, { withFileTypes: true }))
+			.filter((e) => e.isDirectory() && !e.name.startsWith("."))
+			.map((e) => e.name);
+	} catch {
+		return models;
+	}
+	for (const org of orgs) {
+		for (const name of await readdir(join(dir, org)).catch(() => [])) {
+			const base = join(dir, org, name);
+			try {
+				const [config, record] = await Promise.all([
+					readFile(join(base, "config.json"), "utf8").then(JSON.parse),
+					readFile(join(base, "model.json"), "utf8").then(JSON.parse),
+				]);
+				const contextWindow: number =
+					config.text_config?.max_position_embeddings ??
+					config.max_position_embeddings ??
+					131072;
+				models.push({
+					id: `${org}/${name}`,
+					reasoning: record.reasoning?.thinks === true,
+					vision: typeof record.vision_format === "string",
+					contextWindow,
+				});
+			} catch {}
+		}
+	}
+	return models;
+}
+
+function splashApiKey(): Promise<string> {
+	if (process.env.SPLASH_API_KEY) return Promise.resolve(process.env.SPLASH_API_KEY);
+	return readFile(join(SPLASH_DATA, "api-key.env"), "utf8")
+		.then((text) => text.match(/^SPLASH_API_KEY=(.+)$/m)?.[1] ?? "splash")
+		.catch(() => "splash");
 }
 
 function progressBar(done: number, total: number, width = 24): string {
@@ -81,8 +127,6 @@ function statusLine(phase: Phase | null): string {
 		}
 		case "ready":
 			return "✅ splash: ready";
-		case "failed":
-			return "❌ splash: failed (see ~/Library/Logs/Splash)";
 		default:
 			return "⏳ splash: switching…";
 	}
@@ -108,7 +152,7 @@ async function waitForSwitch(
 		ctx.ui.setWidget("splash-switch", [statusLine(phase)]);
 		ctx.ui.setStatus("splash", statusLine(phase));
 
-		if (phase?.phase === "failed" || switchResult === false) return false;
+		if (switchResult === false) return false;
 		if (switchResult === true && phase?.phase === "ready" && phase.model === target)
 			return true;
 		await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -116,7 +160,25 @@ async function waitForSwitch(
 	return false;
 }
 
-export default function (pi: ExtensionAPI) {
+export default async function (pi: ExtensionAPI) {
+	const models = await discoverSplashModels(SPLASH_MODELS_DIR);
+	if (models.length > 0)
+		pi.registerProvider("splash", {
+			baseUrl: "http://127.0.0.1:8000/v1",
+			apiKey: await splashApiKey(),
+			api: "openai-completions",
+			models: models.map((model) => ({
+				id: model.id,
+				name: model.id,
+				reasoning: model.reasoning,
+				thinkingLevelMap: model.reasoning ? { off: "none" } : undefined,
+				input: model.vision ? (["text", "image"] as const) : (["text"] as const),
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: model.contextWindow,
+				maxTokens: 32768,
+			})),
+		});
+
 	let switchingModel: string | undefined;
 	let switchTask: Promise<boolean> | undefined;
 	let queuedModel: { target: string; ctx: ExtensionContext } | undefined;
@@ -187,6 +249,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", (_event, ctx) => {
+		if (models.length === 0)
+			ctx.ui.notify(
+				`No Splash models found at ${SPLASH_MODELS_DIR}. Pull one with splash-pull (see https://github.com/incoai/splash#models), then restart Pi.`,
+				"warning"
+			);
 		if (ctx.model?.provider === "splash") void switchTo(ctx.model.id, ctx);
 	});
 
@@ -196,16 +263,25 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("splash", {
-		description: "Show the Splash model currently loaded",
+		description: "Show the Splash model currently loaded and installed models",
 		handler: async (_args, ctx) => {
+			let loaded: string;
 			try {
-				const loaded = execFileSync(SWITCH_SCRIPT, ["status"], {
+				loaded = execFileSync(SWITCH_SCRIPT, ["status"], {
 					encoding: "utf8",
 				}).trim();
-				ctx.ui.notify(loaded, "info");
 			} catch (e) {
 				ctx.ui.notify(`splash-switch status failed: ${e}`, "error");
+				return;
 			}
+			const splash = ctx.modelRegistry
+				.getAvailable()
+				.filter((model) => model.provider === "splash")
+				.map((model) => model.id);
+			const lines = [loaded];
+			for (const id of splash)
+				lines.push(`${loaded === `loaded: ${id}` ? "▶" : " "} ${id}`);
+			ctx.ui.notify(lines.join("\n"), "info");
 		},
 	});
 }
