@@ -119,56 +119,80 @@ async function waitForSwitch(
 export default function (pi: ExtensionAPI) {
 	let switchingModel: string | undefined;
 	let switchTask: Promise<boolean> | undefined;
+	let queuedModel: { target: string; ctx: ExtensionContext } | undefined;
+	const switchOne = async (target: string, ctx: ExtensionContext) => {
+		try {
+			if (
+				execFileSync(SWITCH_SCRIPT, ["status"], { encoding: "utf8" }).trim() ===
+				`loaded: ${target}`
+			)
+				return true;
+		} catch {}
+
+		ctx.ui.notify(`Switching Splash to ${target}… this takes 1–2 minutes.`, "info");
+		try {
+			const logOffset = await stat(SPLASH_LOG).then((file) => file.size, () => 0);
+			const proc = spawn(SWITCH_SCRIPT, [target], { stdio: "ignore" });
+			const finished = new Promise<boolean>((resolve) => {
+				proc.once("error", () => resolve(false));
+				proc.once("close", (code) => resolve(code === 0));
+			});
+			const ok = await waitForSwitch(target, ctx, finished, logOffset);
+			ctx.ui.notify(
+				ok
+					? `Splash ready: ${target}`
+					: `Splash switch to ${target} did not finish successfully. Check ~/Library/Logs/Splash.`,
+				ok ? "success" : "error"
+			);
+			return ok;
+		} catch (error) {
+			ctx.ui.notify(`Splash switch failed: ${error}`, "error");
+			return false;
+		}
+	};
+	const switchTo = async (target: string, ctx: ExtensionContext) => {
+		if (switchTask) {
+			if (switchingModel !== target) queuedModel = { target, ctx };
+			return switchTask;
+		}
+		const task = (async () => {
+			let next: { target: string; ctx: ExtensionContext } | undefined = { target, ctx };
+			let ok = true;
+			while (next) {
+				switchingModel = next.target;
+				ok = await switchOne(next.target, next.ctx);
+				next = queuedModel;
+				queuedModel = undefined;
+			}
+			return ok;
+		})();
+		switchTask = task;
+		try {
+			return await task;
+		} finally {
+			if (switchTask === task) {
+				switchTask = undefined;
+				switchingModel = undefined;
+				queuedModel = undefined;
+				ctx.ui.setWidget("splash-switch", undefined);
+				ctx.ui.setStatus("splash", undefined);
+			}
+		}
+	};
 
 	pi.on("before_provider_request", async (event) => {
 		const model = (event.payload as { model?: unknown } | null)?.model;
-		if (switchTask && model === switchingModel) await switchTask;
+		if (switchTask && (model === switchingModel || model === queuedModel?.target))
+			await switchTask;
+	});
+
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.model?.provider === "splash") void switchTo(ctx.model.id, ctx);
 	});
 
 	pi.on("model_select", async (event, ctx) => {
 		if (event.model.provider !== "splash") return;
-		if (switchTask) return;
-
-		const target = event.model.id;
-		switchingModel = target;
-
-		try {
-			ctx.ui.notify(
-				`Switching Splash to ${target}… this takes 1–2 minutes.`,
-				"info"
-			);
-
-			switchTask = (async () => {
-				try {
-					const logOffset = await stat(SPLASH_LOG).then((file) => file.size, () => 0);
-					const proc = spawn(SWITCH_SCRIPT, [target], { stdio: "ignore" });
-					const finished = new Promise<boolean>((resolve) => {
-						proc.once("error", () => resolve(false));
-						proc.once("close", (code) => resolve(code === 0));
-					});
-					return await waitForSwitch(target, ctx, finished, logOffset);
-				} catch {
-					return false;
-				}
-			})();
-			const ok = await switchTask;
-
-			if (ok) {
-				ctx.ui.notify(`Splash ready: ${target}`, "success");
-			} else {
-				ctx.ui.notify(
-					`Splash switch to ${target} did not finish successfully. Check ~/Library/Logs/Splash.`,
-					"error"
-				);
-			}
-		} catch (e) {
-			ctx.ui.notify(`Splash switch failed: ${e}`, "error");
-		} finally {
-			switchTask = undefined;
-			switchingModel = undefined;
-			ctx.ui.setWidget("splash-switch", undefined);
-			ctx.ui.setStatus("splash", undefined);
-		}
+		await switchTo(event.model.id, ctx);
 	});
 
 	pi.registerCommand("splash", {

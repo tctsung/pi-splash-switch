@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+usage() {
+	echo "Usage: splash-pull <owner/repo[:variant]>"
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+	usage
+	exit 0
+fi
+if [ "$#" -ne 1 ]; then
+	usage >&2
+	exit 2
+fi
+
+if ! splash_prefix=$(brew --prefix splash 2>/dev/null); then
+	echo "error: install Splash with Homebrew first" >&2
+	exit 1
+fi
+
+python="$splash_prefix/libexec/python/bin/python3"
+installer="$splash_prefix/libexec/install/models.py"
+if [ ! -x "$python" ] || [ ! -f "$installer" ]; then
+	echo "error: Splash's model installer was not found under $splash_prefix" >&2
+	exit 1
+fi
+
+exec "$python" "$installer" --model "$1" prepare
