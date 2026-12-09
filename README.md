@@ -29,6 +29,12 @@ To override any setting for a model (for example `maxTokens` or `thinkingLevelMa
 ## Install
 
 ```sh
+pi install npm:pi-splash-switch
+```
+
+From source instead:
+
+```sh
 pi install git:github.com/tctsung/pi-splash-switch
 ```
 

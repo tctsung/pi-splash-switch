@@ -1,11 +1,17 @@
 {
   "name": "pi-splash-switch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Switch the local Splash model from Pi and show load progress",
   "type": "module",
-  "keywords": ["pi-package", "splash", "local-models"],
+  "keywords": [
+    "pi-package",
+    "splash",
+    "local-models"
+  ],
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": [
+      "./index.ts"
+    ]
   },
   "repository": "github:tctsung/pi-splash-switch"
 }
