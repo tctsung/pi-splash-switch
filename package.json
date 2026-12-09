@@ -1,6 +1,6 @@
 {
   "name": "pi-splash-switch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Switch the local Splash model from Pi and show load progress",
   "type": "module",
   "keywords": [
