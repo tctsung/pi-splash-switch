@@ -66,8 +66,7 @@ if [ -n "$owner" ] && [ -n "$variant" ] && [ "$owner" != "$variant" ]; then
 	found=$(find "$models_dir/$owner" -maxdepth 1 -name "$variant" 2>/dev/null | head -1)
 fi
 if [ -z "$found" ]; then
-	echo "error: $target is not installed; run:" >&2
-	echo "  splash --model $target prepare" >&2
+	echo "error: $target is not installed; pull it first (see the README)" >&2
 	exit 1
 fi
 

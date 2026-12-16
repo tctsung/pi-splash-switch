@@ -6,13 +6,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { execFileSync, spawn } from "node:child_process";
 import { open, readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 
 const SPLASH_DATA =
 	process.env.SPLASH_DATA_DIR ??
 	join(homedir(), "Library/Application Support/Splash");
-const SWITCH_SCRIPT = join(SPLASH_DATA, "splash-switch.sh");
+const SWITCH_SCRIPT = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"splash-switch.sh"
+);
 const SPLASH_MODELS_DIR = join(SPLASH_DATA, "models");
 const SPLASH_LOG = join(homedir(), "Library/Logs/Splash/launchd.stdout.log");
 
@@ -270,7 +274,7 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		if (models.length === 0)
 			ctx.ui.notify(
-				`No Splash models found at ${SPLASH_MODELS_DIR}. Pull one with splash-pull (see https://github.com/incoai/splash#models), then restart Pi.`,
+				`No Splash models found at ${SPLASH_MODELS_DIR}. Pull one (see the pi-splash-switch README), then restart Pi.`,
 				"warning"
 			);
 		if (ctx.model?.provider === "splash") void switchTo(ctx.model.id, ctx);
