@@ -106,7 +106,7 @@ export async function discoverSplashModels(dir: string): Promise<SplashModel[]> 
 function splashApiKey(): Promise<string> {
 	if (process.env.SPLASH_API_KEY) return Promise.resolve(process.env.SPLASH_API_KEY);
 	return readFile(join(SPLASH_DATA, "api-key.env"), "utf8")
-		.then((text) => text.match(/^SPLASH_API_KEY=(.+)$/m)?.[1] ?? "splash")
+		.then((text) => text.match(/^(?:export\s+)?SPLASH_API_KEY=(.+)$/m)?.[1] ?? "splash")
 		.catch(() => "splash");
 }
 
