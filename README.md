@@ -43,6 +43,7 @@ pi install git:github.com/tctsung/pi-splash-switch
 | In Pi     | What it does                                                                          |
 | --------- | ------------------------------------------------------------------------------------- |
 | `/model`  | Select a model from the `splash` provider. The extension switches Splash to it, and it becomes the default model for the session. |
+| `/model` (non-splash) | Selecting a model from another provider (e.g. Ollama) stops the Splash server so it does not keep its weights in memory. Switching back to a Splash model restarts it. |
 | `/splash` | Shows the model currently loaded in Splash, plus every `splash` model you could switch to. |
 
 Switching takes some time. The extension shows progress while Splash stops, loads, and warms the new model, and waits until the model is ready before sending the first request to it.

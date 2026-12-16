@@ -32,11 +32,20 @@ wait_ready() {
 
 case "${1:-}" in
 "")
-	echo "usage: splash-switch.sh <model-id> | status"
+	echo "usage: splash-switch.sh <model-id> | status | stop"
 	exit 2
 	;;
+stop)
+	launchctl unload "$PLIST" 2>/dev/null || true
+	echo "stopped"
+	exit 0
+	;;
 status)
-	echo "loaded: $(current_model)"
+	if launchctl list "$LABEL" >/dev/null 2>&1; then
+		echo "loaded: $(current_model)"
+	else
+		echo "stopped"
+	fi
 	exit 0
 	;;
 esac
@@ -44,7 +53,7 @@ esac
 target="$1"
 old=$(current_model)
 
-if [ "$target" = "$old" ]; then
+if [ "$target" = "$old" ] && launchctl list "$LABEL" >/dev/null 2>&1; then
 	echo "already serving $target"
 	exit 0
 fi

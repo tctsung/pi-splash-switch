@@ -182,7 +182,24 @@ export default async function (pi: ExtensionAPI) {
 	let switchingModel: string | undefined;
 	let switchTask: Promise<boolean> | undefined;
 	let queuedModel: { target: string; ctx: ExtensionContext } | undefined;
+	let switchProc: ReturnType<typeof spawn> | undefined;
+	let stopRequested = false;
+	const stopSplash = async (ctx: ExtensionContext) => {
+		stopRequested = true;
+		switchProc?.kill("SIGTERM");
+		// Wait for the script to die before unloading, or its launchctl load can land after ours.
+		const proc = switchProc;
+		if (proc && proc.exitCode === null)
+			await new Promise((resolve) => proc.once("close", resolve));
+		try {
+			execFileSync(SWITCH_SCRIPT, ["stop"], { encoding: "utf8" });
+			ctx.ui.notify("Splash server stopped to free memory.", "info");
+		} catch (error) {
+			ctx.ui.notify(`Could not stop Splash: ${error}`, "error");
+		}
+	};
 	const switchOne = async (target: string, ctx: ExtensionContext) => {
+		stopRequested = false;
 		try {
 			if (
 				execFileSync(SWITCH_SCRIPT, ["status"], { encoding: "utf8" }).trim() ===
@@ -195,11 +212,13 @@ export default async function (pi: ExtensionAPI) {
 		try {
 			const logOffset = await stat(SPLASH_LOG).then((file) => file.size, () => 0);
 			const proc = spawn(SWITCH_SCRIPT, [target], { stdio: "ignore" });
+			switchProc = proc;
 			const finished = new Promise<boolean>((resolve) => {
 				proc.once("error", () => resolve(false));
 				proc.once("close", (code) => resolve(code === 0));
 			});
 			const ok = await waitForSwitch(target, ctx, finished, logOffset);
+			if (stopRequested) return false;
 			ctx.ui.notify(
 				ok
 					? `Splash ready: ${target}`
@@ -255,11 +274,15 @@ export default async function (pi: ExtensionAPI) {
 				"warning"
 			);
 		if (ctx.model?.provider === "splash") void switchTo(ctx.model.id, ctx);
+		else if (ctx.model) void stopSplash(ctx);
 	});
 
 	pi.on("model_select", async (event, ctx) => {
-		if (event.model.provider !== "splash") return;
-		await switchTo(event.model.id, ctx);
+		if (event.model.provider === "splash") {
+			await switchTo(event.model.id, ctx);
+			return;
+		}
+		await stopSplash(ctx);
 	});
 
 	pi.registerCommand("splash", {
