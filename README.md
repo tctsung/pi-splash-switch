@@ -61,7 +61,7 @@ Pi fetches and resets the package from GitHub. The switch script ships inside th
 | `/model` (non-splash) | Selecting a model from another provider (e.g. Ollama) stops the Splash server so it does not keep its weights in memory. Switching back to a Splash model restarts it. |
 | `/splash` | Shows the model currently loaded in Splash, plus every `splash` model you could switch to. |
 
-Switching takes some time. The extension shows progress while Splash stops, loads, and warms the new model, and waits until the model is ready before sending the first request to it.
+Switching takes some time. The extension shows progress while Splash stops, loads, and warms the new model, and waits until the model is ready before sending the first request to it. Before loading a Splash model it also unloads any running Ollama models, so only one backend holds memory at a time.
 
 ## Download models
 
