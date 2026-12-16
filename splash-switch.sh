@@ -30,6 +30,14 @@ wait_ready() {
 	return 1
 }
 
+# Free Ollama's weights before Splash loads, so only one backend holds memory.
+unload_ollama() {
+	command -v ollama >/dev/null 2>&1 || return 0
+	for m in $(ollama ps 2>/dev/null | awk 'NR>1 {print $1}'); do
+		ollama stop "$m" >/dev/null 2>&1 || true
+	done
+}
+
 case "${1:-}" in
 "")
 	echo "usage: splash-switch.sh <model-id> | status | stop"
@@ -69,6 +77,8 @@ if [ -z "$found" ]; then
 	echo "error: $target is not installed; pull it first (see the README)" >&2
 	exit 1
 fi
+
+unload_ollama
 
 launchctl unload "$PLIST" 2>/dev/null || true
 

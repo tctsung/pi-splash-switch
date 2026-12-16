@@ -202,24 +202,6 @@ export default async function (pi: ExtensionAPI) {
 			ctx.ui.notify(`Could not stop Splash: ${error}`, "error");
 		}
 	};
-	const unloadOllama = async (ctx: ExtensionContext) => {
-		let names: string[];
-		try {
-			const ps = (await fetch("http://127.0.0.1:11434/api/ps").then((r) => r.json())) as {
-				models?: { name: string }[];
-			};
-			names = (ps.models ?? []).map((model) => model.name);
-		} catch {
-			return;
-		}
-		for (const name of names) {
-			try {
-				execFileSync("ollama", ["stop", name], { encoding: "utf8", timeout: 60_000 });
-			} catch {}
-		}
-		if (names.length > 0)
-			ctx.ui.notify(`Unloaded ${names.length} Ollama model(s) to free memory.`, "info");
-	};
 	const switchOne = async (target: string, ctx: ExtensionContext) => {
 		stopRequested = false;
 		try {
@@ -230,7 +212,6 @@ export default async function (pi: ExtensionAPI) {
 				return true;
 		} catch {}
 
-		await unloadOllama(ctx);
 		ctx.ui.notify(`Switching Splash to ${target}… this takes 1–2 minutes.`, "info");
 		try {
 			const logOffset = await stat(SPLASH_LOG).then((file) => file.size, () => 0);
