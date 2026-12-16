@@ -25,7 +25,7 @@ def _env_path(name: str, default: Path) -> Path:
 ENV_FILE = _env_path("SPLASH_PROXY_ENV_FILE", Path.home() / "rakazo" / ".env")
 SWITCH_SCRIPT = _env_path(
     "SPLASH_PROXY_SWITCH_SCRIPT",
-    Path.home() / "Library/Application Support/Splash/splash-switch.sh",
+    Path(__file__).resolve().parent.parent / "splash-switch.sh",
 )
 UPSTREAM = os.environ.get("SPLASH_PROXY_UPSTREAM", "http://127.0.0.1:8000").rstrip("/")
 HOST = os.environ.get("SPLASH_PROXY_HOST", "0.0.0.0")  # Docker reaches the Mac through host.docker.internal.

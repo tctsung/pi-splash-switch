@@ -28,10 +28,11 @@ client that polls it.
 |---|---|
 | `splash_proxy.py` | The proxy. Standard library only, port 8001. |
 | `com.tctsung.rakazo-splash-proxy.plist.template` | launchd job template; `install.sh` fills in your paths. |
-| `install.sh` | Installs `splash-switch.sh` if missing, the launchd job, then health-checks it. |
+| `install.sh` | Links `splash-switch.sh` onto PATH, installs the launchd job, then health-checks it. |
 
 `splash-switch.sh` is vendored one level up (`../splash-switch.sh`) and shared
-with the Pi extension; `install.sh` copies it to Splash's data folder on first run.
+with the Pi extension; the proxy runs that copy directly, so there is no
+separate file to install or keep in sync.
 
 ## Install / reload
 
@@ -51,12 +52,16 @@ RAKAZO_LOCAL_MODELS_URL=http://host.docker.internal:8001/v1
 RAKAZO_LOCAL_MODELS_API_KEY=<the key Rakazo already uses for Splash>
 ```
 
+The key must match `SPLASH_API_KEY` in
+`~/Library/Application Support/Splash/api-key.env` (created by the main
+extension's `setup-launchd.sh`); Splash rejects requests without it.
+
 Proxy settings are optional environment variables (defaults shown):
 
 | Variable | Default |
 |---|---|
 | `SPLASH_PROXY_ENV_FILE` | `~/rakazo/.env` |
-| `SPLASH_PROXY_SWITCH_SCRIPT` | `~/Library/Application Support/Splash/splash-switch.sh` |
+| `SPLASH_PROXY_SWITCH_SCRIPT` | The repo's `splash-switch.sh`, one level above `splash_proxy.py` |
 | `SPLASH_PROXY_UPSTREAM` | `http://127.0.0.1:8000` |
 | `SPLASH_PROXY_PORT` | `8001` |
 
