@@ -80,6 +80,8 @@ The repo also ships `bin/splash-pull`, a wrapper around the same command. To use
 ln -s ~/.pi/agent/git/github.com/tctsung/pi-splash-switch/bin/splash-pull /opt/homebrew/bin/splash-pull
 ```
 
+`bin/splash-list` (same symlink trick) lists your installed models with sizes and marks the one Splash is configured to serve.
+
 ### Where models are saved
 
 With the Homebrew install, Splash's model links and metadata are under `~/Library/Application Support/Splash/models`; the weight files are normally in `~/.cache/huggingface/hub`. Switching models or starting a new Pi session does not delete them. Removing a model in Splash can delete cache files that are no longer shared.

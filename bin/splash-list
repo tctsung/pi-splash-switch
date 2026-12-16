@@ -1,0 +1,15 @@
+#!/bin/sh
+# List Splash-installed models with weight sizes; ▶ marks the configured model.
+set -eu
+DATA="${SPLASH_DATA_DIR:-$HOME/Library/Application Support/Splash}"
+M="$DATA/models"
+loaded=$(sed -n 's/.*--model \([^ ]*\).*/\1/p' "$DATA/serve-model.sh" 2>/dev/null | head -1)
+[ -d "$M" ] || { echo "no Splash models dir at $M" >&2; exit 1; }
+launchctl list com.incoai.splash.server >/dev/null 2>&1 || echo "(splash server is stopped)"
+find "$M" -maxdepth 2 -type l -print | sort | while read -r link; do
+	id=${link#"$M"/}
+	kb=$(du -skL "$link/target" "$link/draft" "$link/vision" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+	awk -v kb="$kb" -v id="$id" -v loaded="$loaded" 'BEGIN {
+		printf "%s %-50s %6.1f GB\n", (id == loaded ? "▶" : " "), id, kb / 1048576
+	}'
+done
